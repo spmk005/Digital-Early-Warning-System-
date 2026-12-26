@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';
 
@@ -19,41 +20,74 @@ class MqttService {
 
   String alertTopic(String id) => 'v2x/demo/alerts/$id';
 
+  String routeTopic(String id) => 'v2x/demo/route/$id';
+
+  String routeRequestTopic(String id) => 'v2x/demo/route_request/$id';
+
   Future<void> connect({
     required String id,
     required bool isAmbulance,
     void Function(Map<String, dynamic> alert)? onAlert,
+    void Function(Map<String, dynamic> route)? onRoute,
   }) async {
     disconnect();
 
-    final client = MqttServerClient(
-      broker,
-      'v2x_${id}_${DateTime.now().millisecondsSinceEpoch}',
-    )
-      ..port = port
+    final clientId = 'digwarn_${id}_${DateTime.now().millisecondsSinceEpoch}';
+    final client = MqttServerClient.withPort(broker, clientId, port)
+      ..secure = false
+      ..useWebSocket = false
       ..keepAlivePeriod = keepAliveSeconds;
 
     _client = client;
-    await client.connect();
-    if (client.connectionStatus?.state != MqttConnectionState.connected) {
-      throw Exception('MQTT state: ${client.connectionStatus?.state}');
+    try {
+      await client.connect();
+    } catch (e, st) {
+      _connected = false;
+      client.disconnect();
+      debugPrint('MQTT connection failed for $broker:$port ($clientId): $e\n$st');
+      rethrow;
     }
-    _connected = true;
 
-    if (!isAmbulance) {
-      client.subscribe(alertTopic(id), MqttQos.atLeastOnce);
-      _updatesSub = client.updates?.listen((messages) {
-        if (messages.isEmpty) return;
-        final rec = messages[0].payload as MqttPublishMessage;
+    if (client.connectionStatus?.state != MqttConnectionState.connected) {
+      final state = client.connectionStatus?.state;
+      final returnCode = client.connectionStatus?.returnCode;
+      _connected = false;
+      client.disconnect();
+      debugPrint(
+        'MQTT connection rejected for $broker:$port ($clientId): '
+        'state=$state, returnCode=$returnCode',
+      );
+      throw Exception('MQTT state: $state');
+    }
+
+    _connected = true;
+    debugPrint('MQTT: Connected to $broker');
+
+    final subscribedTopic = isAmbulance ? routeTopic(id) : alertTopic(id);
+    client.subscribe(subscribedTopic, MqttQos.atLeastOnce);
+    debugPrint('MQTT: Subscribed to $subscribedTopic');
+    _updatesSub = client.updates?.listen((messages) {
+      for (final msg in messages) {
+        final rec = msg.payload as MqttPublishMessage;
         final payload = MqttPublishPayload.bytesToStringAsString(
           rec.payload.message,
         );
-        final decoded = jsonDecode(payload);
-        if (decoded is Map<String, dynamic> && onAlert != null) {
-          onAlert(decoded);
+        debugPrint('MQTT: Received on ${msg.topic} (${payload.length} bytes)');
+        try {
+          final decoded = jsonDecode(payload);
+          if (decoded is! Map<String, dynamic>) continue;
+          if (!isAmbulance && msg.topic == alertTopic(id) && onAlert != null) {
+            onAlert(decoded);
+          } else if (isAmbulance &&
+              msg.topic == routeTopic(id) &&
+              onRoute != null) {
+            onRoute(decoded);
+          }
+        } catch (e) {
+          debugPrint('MQTT: Failed to decode payload on ${msg.topic}: $e');
         }
-      });
-    }
+      }
+    });
   }
 
   void publishLocation({
@@ -62,12 +96,44 @@ class MqttService {
     required double lat,
     required double lng,
   }) {
-    if (!_connected || _client == null) return;
-    final builder = MqttClientPayloadBuilder()
-      ..addString(jsonEncode({'lat': lat, 'lng': lng}));
+    final topic = locationTopic(id, isAmbulance: isAmbulance);
+    final payload = jsonEncode({'lat': lat, 'lng': lng});
+    final state = _client?.connectionStatus?.state;
+    if (!_connected || _client == null || state != MqttConnectionState.connected) {
+      debugPrint('MQTT: Cannot publish, state is $state');
+      return;
+    }
+    debugPrint('MQTT: Publishing to $topic: $payload');
+    final builder = MqttClientPayloadBuilder()..addString(payload);
     _client!.publishMessage(
-      locationTopic(id, isAmbulance: isAmbulance),
+      topic,
       MqttQos.atMostOnce,
+      builder.payload!,
+    );
+  }
+
+  void publishRouteRequest({
+    required String id,
+    required double startLat,
+    required double startLng,
+    required double destLat,
+    required double destLng,
+  }) {
+    final topic = routeRequestTopic(id);
+    final payload = jsonEncode({
+      'start': [startLat, startLng],
+      'dest': [destLat, destLng],
+    });
+    final state = _client?.connectionStatus?.state;
+    if (!_connected || _client == null || state != MqttConnectionState.connected) {
+      debugPrint('MQTT: Cannot publish, state is $state');
+      return;
+    }
+    debugPrint('MQTT: Publishing to $topic: $payload');
+    final builder = MqttClientPayloadBuilder()..addString(payload);
+    _client!.publishMessage(
+      topic,
+      MqttQos.atLeastOnce,
       builder.payload!,
     );
   }
