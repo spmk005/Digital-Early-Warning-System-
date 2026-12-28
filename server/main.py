@@ -4,7 +4,7 @@ import sys
 import paho.mqtt.client as mqtt
 
 import config
-from geo import is_valid_coord, is_within_radius
+from geo import build_corridor, is_in_corridor, is_valid_coord, is_within_radius
 from state import VehicleStore
 
 store = VehicleStore(
@@ -72,14 +72,34 @@ def on_message(client, userdata, msg):
         store.update_ambulance(amb_id, lat, lng)
         print(f"[Ambulance] {amb_id} -> ({lat:.5f}, {lng:.5f})", flush=True)
 
+        raw_route = data.get("route", [])
+        route_points = [
+            (float(pt[0]), float(pt[1]))
+            for pt in raw_route
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2
+        ]
+
+        corridor = build_corridor(
+            lat,
+            lng,
+            route_points,
+            half_width_m=config.CORRIDOR_HALF_WIDTH_METERS,
+            lookahead_m=config.CORRIDOR_LOOKAHEAD_METERS,
+        )
+
         for civ_id, civ in store.get_active_civilians().items():
-            in_zone, dist = is_within_radius(
-                lat, lng, civ.lat, civ.lng, config.ALERT_RADIUS_METERS
-            )
+            if corridor is not None:
+                in_zone, dist = is_in_corridor(corridor, lat, lng, civ.lat, civ.lng)
+            else:
+                in_zone, dist = is_within_radius(
+                    lat, lng, civ.lat, civ.lng, config.ALERT_RADIUS_METERS
+                )
+
             if in_zone:
                 if store.should_send_alert(amb_id, civ_id):
                     publish_alert(client, civ_id, amb_id, "EV_NEARBY", dist)
-                    print(f"  --> ALERT sent to {civ_id} ({dist:.1f} m away)", flush=True)
+                    mode = "corridor" if corridor is not None else "radius"
+                    print(f"  --> ALERT sent to {civ_id} ({dist:.1f} m away, {mode})", flush=True)
             else:
                 if store.clear_alert(amb_id, civ_id):
                     publish_alert(client, civ_id, amb_id, "EV_CLEAR", dist)
