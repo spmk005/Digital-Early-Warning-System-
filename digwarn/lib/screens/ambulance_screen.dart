@@ -46,6 +46,7 @@ class _AmbulanceScreenState extends State<AmbulanceScreen> {
   bool _mapReady = false;
   bool _followMode = true;
   bool _simulating = false;
+  bool _showTraffic = true;
   String _status = 'Disconnected';
 
   double _lat = 10.0159; // Default test coordinate
@@ -618,6 +619,7 @@ class _AmbulanceScreenState extends State<AmbulanceScreen> {
             isAmbulance: true,
             heading: _heading,
             rotateWithMap: isHeadingUp,
+            showTraffic: _showTraffic,
             destination: _destination,
             routePoints: _routePoints,
             routeColor: Colors.redAccent,
@@ -697,18 +699,37 @@ class _AmbulanceScreenState extends State<AmbulanceScreen> {
             bottom: 24,
             right: 16,
             child: SafeArea(
-              child: FloatingActionButton(
-                heroTag: 'recenter_map',
-                backgroundColor: _followMode ? Colors.white : Colors.blue,
-                foregroundColor: _followMode ? Colors.blue : Colors.white,
-                tooltip: 'Re-center',
-                onPressed: () {
-                  setState(() => _followMode = true);
-                  _updateCamera();
-                },
-                child: Icon(
-                  _followMode ? Icons.my_location : Icons.gps_fixed,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FloatingActionButton.small(
+                    heroTag: 'toggle_traffic',
+                    backgroundColor: _showTraffic
+                        ? const Color(0xFF137333)
+                        : Colors.white,
+                    foregroundColor:
+                        _showTraffic ? Colors.white : Colors.grey.shade700,
+                    tooltip: _showTraffic ? 'Hide traffic' : 'Show traffic',
+                    onPressed: () {
+                      setState(() => _showTraffic = !_showTraffic);
+                    },
+                    child: const Icon(Icons.traffic),
+                  ),
+                  const SizedBox(height: 12),
+                  FloatingActionButton(
+                    heroTag: 'recenter_map',
+                    backgroundColor: _followMode ? Colors.white : Colors.blue,
+                    foregroundColor: _followMode ? Colors.blue : Colors.white,
+                    tooltip: 'Re-center',
+                    onPressed: () {
+                      setState(() => _followMode = true);
+                      _updateCamera();
+                    },
+                    child: Icon(
+                      _followMode ? Icons.my_location : Icons.gps_fixed,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
